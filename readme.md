@@ -33,6 +33,39 @@ dotnet run --project BabelMark
 
 `EncryptApp` encodes or decodes the URLs of the registry: `dotnet run --project EncryptApp -- <passphrase> decode|encode [url]`.
 
+## Deployment
+
+Pushing a version tag deploys the server to Azure App Service, after the build and the tests:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The published server is portable: it runs on a Windows or a Linux App Service with the .NET 11 stack. The CI signs in to Azure with OpenID Connect, as a managed identity allowed to deploy only this App Service. To set it up once (the commands use bash syntax, with the names of the current deployment):
+
+```bash
+# The identity that GitHub Actions signs in as, from the production environment of this repository
+az identity create -g destinationGroup -n babelmark-github-deploy
+az identity federated-credential create -g destinationGroup --identity-name babelmark-github-deploy -n github-production \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject repo:babelmark/babelmark-proxy:environment:production \
+  --audiences api://AzureADTokenExchange
+az role assignment create --role "Website Contributor" --assignee-principal-type ServicePrincipal \
+  --assignee-object-id $(az identity show -g destinationGroup -n babelmark-github-deploy --query principalId -o tsv) \
+  --scope $(az webapp show -g destinationGroup -n babelmark --query id -o tsv)
+
+# Its identifiers, as secrets of the production environment
+gh api -X PUT repos/babelmark/babelmark-proxy/environments/production
+gh secret set AZURE_CLIENT_ID --env production --body $(az identity show -g destinationGroup -n babelmark-github-deploy --query clientId -o tsv)
+gh secret set AZURE_TENANT_ID --env production --body $(az account show --query tenantId -o tsv)
+gh secret set AZURE_SUBSCRIPTION_ID --env production --body $(az account show --query id -o tsv)
+```
+
+- The repository variable `AZURE_WEBAPP_NAME` deploys to another App Service than `babelmark`, such as a new Linux one (an App Service can't change its OS). The [babelmark3 page](https://github.com/babelmark/babelmark.github.io) calls `babelmark.azurewebsites.net`: update it when the name changes.
+- On Windows, the app setting `WEBSITE_RUN_FROM_PACKAGE=1` replaces the files of the running server at once, instead of failing on the files it locks.
+- The deployment rules of the production environment (GitHub settings) can restrict it to the `v*` tags or require an approval.
+
 ## License
 
 This software is released under the [BSD-Clause 2 license](https://github.com/babelmark/babelmark-proxy/blob/master/license.txt).
