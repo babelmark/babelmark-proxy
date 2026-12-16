@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BabelMark.Tests" />
+    <EmbeddedResource Include="JavaScript\*.js" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

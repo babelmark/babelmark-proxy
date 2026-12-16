@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# Vendored JavaScript libraries: keep them byte for byte as published
+src/BabelMark/JavaScript/*.js -text
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

@@ -85,26 +85,21 @@ public sealed class ApiTests : IDisposable
         Assert.Contains(factory.Backends.Requests, request => request.Uri.AbsoluteUri == "https://plain.example/md?text=abcde");
     }
 
-    [Fact]
-    public async Task Get_RunsTheJavaScriptImplementations()
+    [Theory]
+    [InlineData("js:commonmark.js", "0.31.2", "<p>Hello <em>world</em></p>\n<p>| a |\n| - |</p>\n")]
+    [InlineData("js:markdown-it", "15.1.0", "<p>Hello <em>world</em></p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n</table>\n")]
+    public async Task Get_RunsTheJavaScriptImplementations(string url, string version, string html)
     {
-        SetRegistry(new { Name = "commonmark.js", Url = "js:commonmark.js", CommonMark = true });
-        factory.Backends.Map(
-            "https://raw.githubusercontent.com/commonmark/commonmark.js/0.28.1/dist/commonmark.min.js",
-            """
-            var commonmark = {
-                Parser: function () { this.parse = function (text) { return text; }; },
-                HtmlRenderer: function () { this.render = function (document) { return "<p>" + document + "</p>"; }; }
-            };
-            """,
-            "text/javascript");
+        SetRegistry(new { Name = "js", Url = url });
 
-        var results = await ReadResultsAsync(await factory.CreateClient().GetAsync("/api/get?text=hi", TestContext.Current.CancellationToken));
+        var results = await ReadResultsAsync(await factory.CreateClient().GetAsync(
+            "/api/get?text=" + Uri.EscapeDataString("Hello *world*\n\n| a |\n| - |"), TestContext.Current.CancellationToken));
 
         var result = Assert.Single(results.Values);
-        Assert.Equal("<p>hi</p>", (string?)result["html"]);
-        Assert.Equal("0.28.1", (string?)result["version"]);
-        Assert.Equal("commonmark.js", (string?)result["name"]);
+        Assert.Equal(html, (string?)result["html"]);
+        Assert.Equal(version, (string?)result["version"]);
+        Assert.Null(result["error"]);
+        Assert.DoesNotContain(factory.Backends.Requests, request => request.Uri.AbsoluteUri != MarkdownEntry.RegistryUrl);
     }
 
     [Fact]

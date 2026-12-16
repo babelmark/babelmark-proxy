@@ -9,7 +9,7 @@ This is the proxy server that is powering [babelmark3](https://babelmark.github.
 - The results are streamed as soon as they are available: one JSON object per Markdown implementation, each followed by an empty line.
 - The [babelmark-registry](https://github.com/babelmark/babelmark-registry) is checked every 1 hour to refresh the list if it changed. The URLs of the registry that don't start with `http` are encrypted with a passphrase.
 - The server is randomizing the query so that back-end server latency is not ordered.
-- The JavaScript implementations of the registry (`js:commonmark.js`, `js:markdown-it`) run in the server with [Jint](https://github.com/sebastienros/jint).
+- The JavaScript implementations of the registry (`js:commonmark.js`, `js:markdown-it`) run in the server with [Jint](https://github.com/sebastienros/jint). Their libraries are the browser bundles of their npm packages, embedded from [src/BabelMark/JavaScript](src/BabelMark/JavaScript) with their license: to update one, replace its file and its version in [JavaScriptRenderer.cs](src/BabelMark/JavaScriptRenderer.cs).
 - A Markdown server that doesn't answer within 15 seconds is reported with an error, and each client IP address can make 20 requests per minute (status 429 beyond).
 - `/health` is the health check endpoint.
 

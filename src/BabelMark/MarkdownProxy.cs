@@ -57,7 +57,7 @@ public sealed partial class MarkdownProxy(
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             var error = GetErrorMessage(exception);
-            if (exception is HttpRequestException or TaskCanceledException { InnerException: TimeoutException })
+            if (exception is HttpRequestException or JsonException or TaskCanceledException { InnerException: TimeoutException })
             {
                 // A server that is down or slow is common: no need for the stack trace
                 LogServerFailed(entry.Name, error);
@@ -88,7 +88,7 @@ public sealed partial class MarkdownProxy(
     {
         if (javaScriptRenderers.TryGetRenderer(entry.Url, out var renderer))
         {
-            return await renderer.RenderAsync(httpClient, text, cancellationToken);
+            return await renderer.RenderAsync(text, cancellationToken);
         }
 
         if (entry.Post)
