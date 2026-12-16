@@ -10,6 +10,10 @@
 *.userosscache
 *.sln.docstates
 
+# Local settings: Visual Studio connected services, and EncryptApp's launch profile that holds the passphrase
+**/Properties/serviceDependencies.local.json*
+src/EncryptApp/Properties/launchSettings.json
+
 # Rider
 .idea/
 

@@ -1,78 +1,118 @@
-using System;
+using System.Buffers;
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading.RateLimiting;
-using JavaScriptEngineSwitcher.ChakraCore;
-using JavaScriptEngineSwitcher.Extensions.MsDependencyInjection;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using BabelMark;
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Timeouts;
+using Microsoft.Extensions.Options;
 
-namespace BabelMark;
+const string ConvertPolicy = "convert";
 
-public class Program
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddOptions<BabelMarkOptions>()
+    .BindConfiguration(BabelMarkOptions.SectionName)
+    .Configure<IConfiguration>((options, configuration) => options.Passphrase ??= configuration[BabelMarkOptions.PassphraseKey])
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+// Azure Monitor (Application Insights), when its connection string is configured
+var applicationInsightsConnectionString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"];
+if (!string.IsNullOrWhiteSpace(applicationInsightsConnectionString))
 {
-    public static void Main(string[] args)
-    {
-        var builder = WebApplication.CreateBuilder(args);
-
-        // Add structured logging
-        builder.Logging.ClearProviders();
-        builder.Logging.AddConsole();
-        builder.Logging.AddApplicationInsights(); // If using Azure App Insights
-
-        // Add services to the container.
-        builder.Services.AddRateLimiter(_ => _
-            .AddFixedWindowLimiter(policyName: "fixed", options =>
-            {
-                options.PermitLimit = 1;
-                options.Window = TimeSpan.FromSeconds(4);
-                options.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-                options.QueueLimit = 2;
-            }));
-
-        builder.Services.AddJsEngineSwitcher(options => options.DefaultEngineName = ChakraCoreJsEngine.EngineName).AddChakraCore();
-
-        builder.Services.AddControllers();
-
-        // Add health checks
-        builder.Services.AddHealthChecks();
-
-        var app = builder.Build();
-
-        // Before other middleware that relies on the client information
-        app.UseForwardedHeaders(new ForwardedHeadersOptions
-        {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-        });
-
-        // Configure the HTTP request pipeline.
-        if (app.Environment.IsDevelopment())
-        {
-            app.UseDeveloperExceptionPage();
-        }
-        else
-        {
-            app.UseExceptionHandler("/error");
-            app.UseHsts();
-        }
-
-        app.UseRateLimiter();
-
-        app.UseCors(x => x.WithOrigins("http://babelmark.github.io", "https://babelmark.github.io", "https://johnmacfarlane.net/", "http://johnmacfarlane.net/").WithMethods("GET").AllowCredentials());
-
-        app.UseHttpsRedirection();
-
-        app.UseRouting();
-
-        app.UseAuthorization();
-
-        app.MapControllers();
-
-        // Map health checks
-        app.MapHealthChecks("/health");
-
-        app.Run();
-    }
+    builder.Services.AddOpenTelemetry().UseAzureMonitor(options => options.ConnectionString = applicationInsightsConnectionString);
 }
+
+builder.Services.AddProblemDetails();
+builder.Services.AddHealthChecks();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<MarkdownRegistry>();
+builder.Services.AddSingleton<JavaScriptRenderers>();
+builder.Services.AddSingleton<MarkdownProxy>();
+
+builder.Services.AddHttpClient(MarkdownProxy.HttpClientName, (services, client) =>
+{
+    var options = services.GetRequiredService<IOptions<BabelMarkOptions>>().Value;
+    client.Timeout = options.BackendTimeout;
+    client.MaxResponseContentBufferSize = options.MaxBackendResponseSize;
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("babelmark (+https://github.com/babelmark/babelmark-proxy)");
+});
+
+builder.Services.AddOptions<CorsOptions>()
+    .Configure<IOptions<BabelMarkOptions>>((cors, options) => cors.AddDefaultPolicy(policy => policy
+        .WithOrigins(options.Value.AllowedOrigins)
+        .WithMethods(HttpMethods.Get)));
+builder.Services.AddCors();
+
+// Each conversion queries all the servers of the registry: limit the conversions per client
+builder.Services.AddRateLimiter(rateLimiter =>
+{
+    rateLimiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    rateLimiter.OnRejected = (context, _) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return ValueTask.CompletedTask;
+    };
+    rateLimiter.AddPolicy(ConvertPolicy, context =>
+    {
+        var options = context.RequestServices.GetRequiredService<IOptions<BabelMarkOptions>>().Value;
+        return RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = options.RateLimitPermits, Window = options.RateLimitWindow });
+    });
+});
+
+builder.Services.AddRequestTimeouts();
+builder.Services.AddOptions<RequestTimeoutOptions>()
+    .Configure<IOptions<BabelMarkOptions>>((timeouts, options) => timeouts.AddPolicy(ConvertPolicy, options.Value.RequestTimeout));
+
+var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler();
+    app.UseHsts();
+}
+
+app.UseHttpsRedirection();
+app.UseStatusCodePages();
+app.UseCors();
+app.UseRateLimiter();
+app.UseRequestTimeouts();
+
+app.MapGet("/", () => "babelmark-proxy: https://github.com/babelmark/babelmark-proxy");
+
+// Streams the result of each implementation as soon as it is available: one JSON object followed by an empty line.
+app.MapGet("/api/get", async (HttpContext context, MarkdownProxy proxy, string? text) =>
+{
+    var response = context.Response;
+    response.ContentType = "application/x-ndjson; charset=utf-8";
+    response.Headers.XContentTypeOptions = "nosniff";
+    context.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
+
+    var writerOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    await foreach (var result in proxy.ConvertAsync(text ?? string.Empty, context.RequestAborted))
+    {
+        await using (var writer = new Utf8JsonWriter(response.BodyWriter, writerOptions))
+        {
+            result.WriteTo(writer);
+        }
+
+        response.BodyWriter.Write("\n\n"u8);
+        await response.BodyWriter.FlushAsync(context.RequestAborted);
+    }
+})
+.RequireRateLimiting(ConvertPolicy)
+.WithRequestTimeout(ConvertPolicy);
+
+app.MapHealthChecks("/health");
+
+app.Run();

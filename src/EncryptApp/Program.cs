@@ -1,65 +1,37 @@
-﻿using System;
+﻿// Encodes/decodes the URLs of the babelmark-registry (https://github.com/babelmark/babelmark-registry), or a single URL.
+using System.Text.Json;
 using BabelMark;
-using Newtonsoft.Json;
 
-namespace EncryptApp
+if (args.Length is < 2 or > 3 || args[1] is not ("encode" or "decode"))
 {
-
-    /// <summary>
-    /// Programs to encode/decode the babelmark-registry (https://github.com/babelmark/babelmark-registry)
-    /// Or to encode locally an URL
-    /// </summary>
-    class Program
-    {
-        static int Main(string[] args)
-        {
-            if (args.Length < 2 || args.Length > 3)
-            {
-                Console.WriteLine("Usage: passphrase decode|encode [url?]");
-                return 1;
-            }
-
-            if (!(args[1] == "decode" || args[1] == "encode"))
-            {
-                Console.WriteLine("Usage: passphrase decode|encode");
-                Console.WriteLine($"Invalid argument ${args[1]}");
-                return 1;
-            }
-
-            var passphrase = args[0];
-            var encode = args[1] == "encode";
-
-
-            if (args.Length == 3)
-            {
-                var url = args[2];
-                Console.WriteLine(encode ? StringCipher.Encrypt(url, passphrase) : StringCipher.Decrypt(url, passphrase));
-            }
-            else
-            {
-                Environment.SetEnvironmentVariable(MarkdownRegistry.PassphraseEnv, passphrase);
-                var entries = MarkdownRegistry.Instance.GetEntriesAsync().Result;
-
-                foreach (var entry in entries)
-                {
-                    if (encode)
-                    {
-                        var originalUrl = entry.Url;
-                        entry.Url = StringCipher.Encrypt(entry.Url, passphrase);
-                        var testDecrypt = StringCipher.Decrypt(entry.Url, passphrase);
-                        if (originalUrl != testDecrypt)
-                        {
-                            Console.WriteLine("Unexpected error while encrypt/decrypt. Not matching");
-                            return 1;
-                        }
-                    }
-                }
-
-                Console.WriteLine(JsonConvert.SerializeObject(entries, Formatting.Indented));
-            }
-
-
-            return 0;
-        }
-    }
+    Console.Error.WriteLine("Usage: EncryptApp <passphrase> encode|decode [url]");
+    return 1;
 }
+
+var passphrase = args[0];
+var encode = args[1] == "encode";
+
+if (args.Length == 3)
+{
+    Console.WriteLine(encode ? StringCipher.Encrypt(args[2], passphrase) : StringCipher.Decrypt(args[2], passphrase));
+    return 0;
+}
+
+// Without an URL: print the registry with all its URLs decoded, or all encoded
+using var httpClient = new HttpClient();
+await using var stream = await httpClient.GetStreamAsync(MarkdownEntry.RegistryUrl);
+var entries = await JsonSerializer.DeserializeAsync(stream, MarkdownEntryJsonContext.Default.ListMarkdownEntry) ?? [];
+for (var i = 0; i < entries.Count; i++)
+{
+    var entry = entries[i];
+    if (entry.Url.StartsWith("js:", StringComparison.Ordinal))
+    {
+        continue;
+    }
+
+    var url = entry.Url.StartsWith("http", StringComparison.Ordinal) ? entry.Url : StringCipher.Decrypt(entry.Url, passphrase);
+    entries[i] = entry with { Url = encode ? StringCipher.Encrypt(url, passphrase) : url };
+}
+
+Console.WriteLine(JsonSerializer.Serialize(entries, MarkdownEntryJsonContext.Default.ListMarkdownEntry));
+return 0;

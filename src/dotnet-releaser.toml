@@ -1,6 +1,6 @@
 # configuration file for dotnet-releaser
 [msbuild]
-project = "BabelMark.sln"
+project = "BabelMark.slnx"
 [github]
 user = "babelmark"
 repo = "babelmark-proxy"

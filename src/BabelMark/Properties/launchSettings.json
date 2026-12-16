@@ -3,6 +3,7 @@
     "BabelMark": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "api/get?text=Hello%20*world*",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },

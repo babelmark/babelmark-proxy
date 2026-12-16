@@ -1,25 +1,33 @@
-name: .NET Build and Test
+name: ci
 
 on:
   push:
     branches:
-      - main
+      - master
   pull_request:
-    branches:
-      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: src
+
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: '8.0.x'
+        global-json-file: src/global.json
 
     - name: Build
       run: dotnet build --configuration Release
+
+    - name: Test
+      run: dotnet test --configuration Release --no-build
