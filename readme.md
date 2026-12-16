@@ -63,7 +63,7 @@ gh secret set AZURE_SUBSCRIPTION_ID --env production --body $(az account show --
 ```
 
 - The repository variable `AZURE_WEBAPP_NAME` deploys to another App Service than `babelmark`, such as a new Linux one (an App Service can't change its OS). The [babelmark3 page](https://github.com/babelmark/babelmark.github.io) calls `babelmark.azurewebsites.net`: update it when the name changes.
-- On Windows, the app setting `WEBSITE_RUN_FROM_PACKAGE=1` replaces the files of the running server at once, instead of failing on the files it locks.
+- The App Service has the app setting `WEBSITE_RUN_FROM_PACKAGE=1`: a deployment replaces the whole server at once, instead of failing on the files that a Windows server locks. After changing this setting, wait for the restart of the App Service before deploying: a deployment during the restart doesn't reach `data/SitePackages`, and the server doesn't start.
 - The deployment rules of the production environment (GitHub settings) can restrict it to the `v*` tags or require an approval.
 
 ## License
